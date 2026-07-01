@@ -1,0 +1,12 @@
+# Python dependencies for the HackRF ZMQ transmit path.
+#
+# The primary bridge (zmq_to_hackrf_pipe.py) piped into the system
+# hackrf_transfer binary needs only these two:
+pyzmq>=22
+numpy>=1.20
+
+# Optional: only required by the all-Python bridge zmq_to_hackrf.py.
+# Uncomment / install separately if you want to drive the HackRF without
+# hackrf_transfer.
+#   pip3 install python_hackrf
+# python_hackrf>=0.2
