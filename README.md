@@ -13,7 +13,8 @@ modify srsRAN:
 - It keeps its own configs under `config/` and never edits the
   `/etc/srsran/*` defaults or `/usr/src/srsRAN_4G/`.
 
-**Developed by Ayyappan Rajesh** — [linkedin.com/in/ayyappan-rajesh](https://www.linkedin.com/in/ayyappan-rajesh/)
+**Developed by Ayyappan Rajesh** — [linkedin.com/in/ayyappan-rajesh](https://www.linkedin.com/in/ayyappan-rajesh/)  
+**DragonOS integration by Cemaxecuter** — [cemaxecuter.com](https://cemaxecuter.com/)
 
 > **AUTHORIZED SECURITY RESEARCH ONLY.** Transmitting a cellular signal over the
 > air without authorization is illegal in essentially every jurisdiction. Run
