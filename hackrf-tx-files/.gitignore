@@ -1,0 +1,7 @@
+# Generated HackRF transmit files and raw captures.
+# Users generate these with cmas4g-generate-bin; do not commit personal captures.
+*.bin
+*.json
+# The research-known-good baseline waveform is kept as a reference.
+!cmas4g_404-20_?_822_0x1112_0x0C01_research-known-good.bin
+!cmas4g_404-20_?_822_0x1112_0x0C01_research-known-good.json

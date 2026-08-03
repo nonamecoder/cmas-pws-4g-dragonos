@@ -35,8 +35,9 @@ I/Q over a ZeroMQ socket and a small bridge feeds those samples to the HackRF:
 
 | File | Purpose |
 |------|---------|
-| `zmq_to_hackrf_pipe.py` | **Primary** bridge: srsENB ZMQ → int8 I/Q → stdout (needs only `pyzmq`+`numpy`). |
+| `zmq_to_hackrf_pipe.py` | **Primary** bridge: srsENB ZMQ → int8 I/Q → stdout (pipe into `hackrf_transfer`) or `-o file.bin` capture mode with `--max-seconds` (needs only `pyzmq`+`numpy`). |
 | `zmq_to_hackrf.py` | Optional all-Python bridge using `python_hackrf` (no `hackrf_transfer`). |
+| `zmq_null_rx.py` | Null-uplink REP server (answers eNB `rx_port` requests with zeros). Only needed if a config re-adds `rx_port`; the shipped TX-only `enb_hackrf.conf` has no `rx_port`, so the eNB's zmq receiver is disabled and this idles unused. |
 | `hackrf_tx.sh` | HackRF transmit stage: runs the bridge piped into `hackrf_transfer`. |
 | `hackrf_check.sh` | Preflight/diagnostics (HackRF, python deps, srsenb, ZMQ port). |
 | `requirements.txt` | Python deps (`pyzmq`, `numpy`; optional `python_hackrf`). |
@@ -46,11 +47,11 @@ I/Q over a ZeroMQ socket and a small bridge feeds those samples to the HackRF:
 | Parameter | Value |
 |-----------|-------|
 | PLMN | `001-01` (mcc=001, mnc=01) |
-| Test IMSI | `001010123456789` |
+| SIM database | stock `/etc/srsran/user_db.csv` (add your test SIM) |
 | ZMQ tx_port | `tcp://127.0.0.1:2000` |
 | `base_srate` / sample rate | `11.52e6` (HackRF `-s 11520000`) |
 | Frequency | EARFCN **650 (Band 2) → 1935.0 MHz** (set by `hackrf_transfer`) |
-| CMAS default message | `Message from your supreme leader. Trust me. tinyurl.com/yc56djp8` |
+| CMAS default message | `WIRELESS EMERGENCY ALERT - DRAGONOS` |
 | CMAS message id | `0x1112` (Presidential) |
 
 The frequency is HackRF-controlled, so it is matched to the project's USRP
@@ -88,6 +89,30 @@ Diagnostics:
 /usr/src/cmas-pws-4g-dragonos/hackrf/hackrf_check.sh
 ```
 
+### Recording a `.bin` capture
+
+The bridge's output **is** the HackRF native format (int8 I/Q). Capture mode
+writes it to a file with buffered I/O and stops at an exact signal duration —
+replay later with `hackrf_transfer -t capture.bin -f <Hz> -s 11520000`
+(no srsENB needed):
+
+```bash
+# record exactly 30 s of signal (no HackRF, no RF); also works against the
+# ZMQ loopback tester in tests/
+python3 zmq_to_hackrf_pipe.py --port tcp://127.0.0.1:2000 --sample-rate 11.52e6 \
+  -o capture.bin --max-seconds 30
+
+python3 zmq_to_hackrf_pipe.py --port tcp://127.0.0.1:2000 --sample-rate 11.52e6 \
+  | tee capture.bin | hackrf_transfer -t - -f 1935000000 -s 11520000 -x 47 -a 1
+```
+
+Stdout redirection (`> capture.bin`) produces the identical byte stream; `-o`
+just adds buffering, byte-exact `--max-seconds` stopping, and write-error
+handling.
+
+Full workflow (sizing math, verification, replay caveats, RX-side recording):
+[`../docs/HACKRF_CAPTURE.md`](../docs/HACKRF_CAPTURE.md).
+
 ### Options (`hackrf_tx.sh`)
 
 | Flag | Env var | Default | Meaning |
@@ -100,14 +125,23 @@ Diagnostics:
 | `-p, --port URI` | `ZMQ_TX_PORT` | `tcp://127.0.0.1:2000` | srsENB ZMQ tx_port |
 | `--fixed-scale F` | `FIXED_SCALE` | `0` (auto) | Constant I/Q scale vs. auto peak-normalise |
 
-Auto-frequency EARFCN bands: 1, 2, 3, 4, 5, 7, 8, 12, 13, 25, 66.
+Auto-frequency EARFCN bands: 1, 2, 3, 4, 5, 7, 8, 12, 13, 14, 17, 20, 25, 26,
+28, 66, 71 — the canonical table in `scripts/cmas_common.sh` when it can be
+sourced, otherwise the script's built-in copy of the same table.
 
 ## Integration contract (for the rest of the project)
 
-The `config/`, `scripts/`/`bin/`, and `cmas-menu` parts must line up with these:
+The `config/`, `scripts/`/`bin/`, and `cmas4g-menu` parts must line up with these:
 
 1. **ZMQ port** — srsENB `[rf] device_args` must include
    `tx_port=tcp://127.0.0.1:2000`. The bridge connects there as a REQ client.
+   On this TX-only profile `device_args` must **not** set `rx_port`: with an
+   `rx_port` but no uplink peer feeding it, every eNB PHY cycle blocks
+   `trx_timeout_ms` (1 s) on the empty uplink ring and — with
+   `fail_on_disconnect=true` — escalates to a hard radio RX error, so the TX
+   REP socket goes deaf after a few subframes (the historic "bridge drops
+   after 2–3 frames" failure). With no `rx_port` the zmq receiver is disabled
+   and RX returns zeros immediately, so DL streams continuously.
 2. **Sample rate** — `base_srate` in `device_args` MUST equal the HackRF `-s`
    rate. Mismatch = wrong on-air bandwidth / unreadable cell. Default `11.52e6`.
 3. **Device** — `device_name = zmq`. (`tx_gain`/`rx_gain` are ignored on air.)
@@ -115,8 +149,9 @@ The `config/`, `scripts/`/`bin/`, and `cmas-menu` parts must line up with these:
    Default tracks the project Band 2 / EARFCN 650 → 1935 MHz.
 5. **Start order** — start srsEPC, then srsENB (binds port 2000), then
    `hackrf_tx.sh`. Reverse order also works (bridge retries).
-6. **Logs** — bridge status and `hackrf_transfer` output go to the terminal /
-   the caller's redirection (e.g. `/tmp/hackrf_cmas.log`, `/tmp/bridge_cmas.log`).
+6. **Logs** — when started via `cmas4g-start hackrf`, bridge status and
+   `hackrf_transfer` output go to `/tmp/cmas_hackrf.log`; run by hand they go
+   to the terminal / the caller's redirection.
 7. **Stop** — `hackrf_tx.sh` cleans up its own `hackrf_transfer` and bridge on
    exit; a project-wide stop should additionally `pkill -x srsenb srsepc`.
 
@@ -125,7 +160,7 @@ Example `config/enb_hackrf.conf` `[rf]` section this path expects:
 ```ini
 [rf]
 device_name = zmq
-device_args = tx_port=tcp://127.0.0.1:2000,base_srate=11.52e6
+device_args = tx_port=tcp://127.0.0.1:2000,id=enb,base_srate=11.52e6
 ```
 
 ## Requirements
@@ -139,8 +174,17 @@ device_args = tx_port=tcp://127.0.0.1:2000,base_srate=11.52e6
 
 - **`HackRF not detected`** — `lsusb | grep HackRF`; run as root or add your
   user to `plugdev`; re-seat USB.
-- **Bridge prints `timeout, waiting for srsENB`** — srsENB is not up or not
-  bound to port 2000. Check `ss -tlnp | grep 2000` and the eNB log.
+- **Bridge gets a few frames then only `reply timeout` lines** — the classic
+  cause was an `rx_port` in `device_args` with no uplink peer (plus
+  `fail_on_disconnect=true`): the eNB's RX path errored out and stopped
+  serving TX. Fixed in `config/enb_hackrf.conf` (no `rx_port` on the TX-only
+  profile). If you re-add `rx_port`, run `hackrf/zmq_null_rx.py` yourself (a
+  zeros uplink responder - a manual fallback tool; nothing launches it
+  automatically) or drop `fail_on_disconnect`.
+- **Bridge prints `reply timeout #N, resending request`** — srsENB is not up
+  or not bound to port 2000. Check `ss -tlnp | grep 2000` and the eNB log.
+  The bridge resends on the same socket (`REQ_RELAXED`) and recovers on its
+  own once the eNB appears.
 - **Phone sees no cell / garbled** — confirm `base_srate` matches HackRF `-s`
   (both `11.52e6` by default) and that the phone supports the chosen band.
 - **Underflow `U` from `hackrf_transfer`** — CPU can't keep the pipe full;

@@ -1,3 +1,0 @@
-#!/bin/bash
-# bin/cmas-start - wrapper to start the CMAS base station
-exec /usr/src/cmas-pws-4g-dragonos/scripts/start_cmas.sh "$@"

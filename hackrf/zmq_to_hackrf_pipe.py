@@ -1,37 +1,48 @@
 #!/usr/bin/env python3
 """
-ZMQ-to-HackRF pipe bridge for srsRAN 4G (srsENB)
+ZMQ-to-HackRF bridge: request-driven baseband I/Q over ZeroMQ -> int8 I/Q.
 
-Receives baseband I/Q samples from srsENB over ZeroMQ and writes them as
-interleaved signed-8-bit (int8) I/Q to stdout, ready to be piped straight into
-``hackrf_transfer -t -``.
+Serves both DragonOS CMAS projects (same wire protocol):
+  * cmas-pws-4g-dragonos : srsENB 4G  (device_name = zmq, REP tx_port)
+  * cmas-pws-5g-dragonos : OCUDU gNB  (device_driver: zmq, REP tx_port)
+This file lives in the 4G repo; the 5G repo references it via symlink.
 
-This is the primary, dependency-light HackRF path for the
-cmas-pws-4g-dragonos add-on.  It only needs ``pyzmq`` + ``numpy`` plus the
-system ``hackrf_transfer`` binary - the optional ``python_hackrf`` library is
-NOT required.
+The network-side (g/eNB) exposes its transmit port as a ZMQ *REP* server:
+each (1-byte) request is answered with one buffer of ``complex<float>``
+(numpy ``complex64``) baseband samples at ``base_srate`` - exactly the
+protocol srsRAN's own zmq consumer implements in
+``lib/src/phy/rf/rf_zmq_imp_{tx,rx}.c``.  One request in, one buffer out;
+the request rate paces the cell, nothing is ever published unsolicited.
 
-Data path::
+Two output modes:
 
-    srsENB (ZMQ REP on tx_port)
-        -> this bridge (ZMQ REQ client)            # request / reply handshake
-        -> complex64 -> int8 interleaved I/Q
-        -> stdout
-        -> hackrf_transfer -t - -s <srate> ...     # over the air
+  * stdout (default): int8 I/Q on stdout, flushed per frame, ready to pipe
+    straight into ``hackrf_transfer -t -`` for live TX.
+  * ``-o FILE``: capture mode - buffered write of int8 I/Q to a .bin file.
+    ``--max-seconds N`` stops cleanly after N seconds of *signal*
+    (samples / sample-rate), e.g. a 30 s recording for offline replay.
 
-Protocol notes
---------------
-The srsRAN ZMQ RF driver exposes its transmit port as a ZMQ *REP* server: the
-receiver sends a (any) request and the eNB replies with one buffer of
-``complex<float>`` (numpy ``complex64``) baseband samples at ``base_srate``.
-This bridge therefore acts as the *REQ* client.  ``base_srate`` configured in
-the eNB ``[rf] device_args`` MUST equal the ``-s`` sample rate handed to
-``hackrf_transfer`` (default 11.52 MHz on this box).
-
-Typical use (see hackrf_tx.sh which wires this up automatically)::
+Typical live TX (hackrf_tx.sh wires this up automatically)::
 
     python3 zmq_to_hackrf_pipe.py --port tcp://127.0.0.1:2000 --sample-rate 11.52e6 \\
         | hackrf_transfer -t - -f 1935000000 -s 11520000 -x 47 -a 1
+
+Capture >= 30 s to a file (no RF; also works against the ZMQ loopback
+tester in tests/)::
+
+    python3 zmq_to_hackrf_pipe.py --port tcp://127.0.0.1:2000 \\
+        -o cmas_30sec.bin --max-seconds 30
+
+Robustness notes (this is what makes continuous >= 30 s captures work):
+  * REQ_RELAXED + REQ_CORRELATE: after a reply timeout the bridge simply
+    resends on the SAME socket - the REQ state machine can never wedge
+    (no EFSM) and stale late replies are discarded.  The old version
+    closed/recreated the socket on every timeout; each close is a peer
+    disconnect for the REP side and can deadlock a request-driven cell.
+  * Frames whose size is not a whole number of complex64 samples are
+    skipped and counted instead of crashing numpy.frombuffer.
+  * ``base_srate`` in device_args MUST equal the ``-s`` sample rate handed
+    to hackrf_transfer (default 11.52 MHz on this box).
 
 DragonOS defaults: PLMN 001-01, CMAS message id 0x1112,
 tx_port tcp://127.0.0.1:2000, base_srate 11.52e6.
@@ -40,6 +51,7 @@ FOR AUTHORIZED RESEARCH ONLY - transmit only inside a Faraday cage.
 """
 
 import argparse
+import errno
 import signal
 import sys
 import time
@@ -48,14 +60,19 @@ import numpy as np
 import zmq
 
 # ---- DragonOS defaults -----------------------------------------------------
-DEFAULT_TX_PORT = "tcp://127.0.0.1:2000"   # srsENB [rf] device_args tx_port
+DEFAULT_TX_PORT = "tcp://127.0.0.1:2000"   # eNB/gNB device_args tx_port
 DEFAULT_SAMPLE_RATE = 11.52e6              # must match base_srate / hackrf -s
 DEFAULT_PEAK = 100                         # target int8 peak (headroom < 127)
-RECV_TIMEOUT_MS = 5000
+RECV_TIMEOUT_MS = 5000                     # reply wait per request
+SND_TIMEOUT_MS = 1000                      # request send timeout
+REQUEST_PAYLOAD = b"\xff"  # 1-byte request, same as srsRAN's own zmq rx path
+FILE_BUF_BYTES = 4 * 1024 * 1024           # write buffer for -o capture mode
 
 running = True
 frames_received = 0
 samples_converted = 0
+reply_timeouts = 0
+bad_frames = 0
 
 
 def _stop(_sig, _frame):
@@ -94,27 +111,46 @@ def float_to_int8(samples: np.ndarray, peak: int, fixed_scale: float) -> bytes:
 
 
 def make_req_socket(ctx: zmq.Context, port: str) -> zmq.Socket:
-    """Create a fresh REQ socket connected to the eNB tx_port."""
+    """Create a REQ socket connected to the eNB/gNB tx_port.
+
+    REQ_RELAXED lifts the strict send/recv alternation of a classic REQ
+    socket, so resending after a reply timeout is always legal (no EFSM).
+    REQ_CORRELATE then makes sure a late reply to a superseded request is
+    discarded rather than mistaken for the current one.  Together they let
+    the bridge ride out eNB hiccups without ever closing the socket -
+    important because the request-driven REP side sees every socket close
+    as a peer disconnect.
+    """
     sock = ctx.socket(zmq.REQ)
     sock.setsockopt(zmq.LINGER, 0)
+    sock.setsockopt(zmq.REQ_RELAXED, 1)
+    sock.setsockopt(zmq.REQ_CORRELATE, 1)
+    sock.setsockopt(zmq.RCVTIMEO, RECV_TIMEOUT_MS)
+    sock.setsockopt(zmq.SNDTIMEO, SND_TIMEOUT_MS)
     sock.connect(port)
-    sock.RCVTIMEO = RECV_TIMEOUT_MS
     return sock
 
 
 def main() -> int:
     global running, frames_received, samples_converted
+    global reply_timeouts, bad_frames
 
     parser = argparse.ArgumentParser(
-        description="Bridge srsENB ZMQ I/Q to hackrf_transfer stdin (int8 I/Q).")
+        description="Bridge eNB/gNB ZMQ I/Q to hackrf_transfer stdin or a "
+                    "capture file (int8 I/Q).")
     parser.add_argument("-p", "--port", default=DEFAULT_TX_PORT,
-                        help="srsENB ZMQ tx_port to receive from "
+                        help="ZMQ tx_port to receive from "
                              "(default %(default)s)")
     parser.add_argument("-s", "--sample-rate", type=float,
                         default=DEFAULT_SAMPLE_RATE,
-                        help="Sample rate in Hz, informational/status only; "
-                             "must match base_srate and hackrf -s "
-                             "(default %(default)s)")
+                        help="Sample rate in Hz; must match base_srate and "
+                             "hackrf -s (default %(default)s)")
+    parser.add_argument("-o", "--output", default="-", metavar="FILE",
+                        help="Write int8 I/Q to FILE (.bin capture mode) "
+                             "instead of stdout (default '-' = stdout pipe)")
+    parser.add_argument("--max-seconds", type=float, default=0.0,
+                        help="Stop after capturing this many seconds of "
+                             "signal (0 = unlimited, default)")
     parser.add_argument("--peak", type=int, default=DEFAULT_PEAK,
                         help="Target int8 peak for auto-scale, 1-127 "
                              "(default %(default)s)")
@@ -124,9 +160,14 @@ def main() -> int:
     parser.add_argument("--status-interval", type=float, default=5.0,
                         help="Seconds between throughput status lines "
                              "(default %(default)s)")
+    parser.add_argument("--progress", action="store_true",
+                        help="Print a simple progress bar on stderr during "
+                             "capture (requires --max-seconds)")
     args = parser.parse_args()
 
     peak = max(1, min(127, args.peak))
+    target_samples = int(args.max_seconds * args.sample_rate) \
+        if args.max_seconds > 0 else 0
 
     signal.signal(signal.SIGINT, _stop)
     signal.signal(signal.SIGTERM, _stop)
@@ -136,64 +177,136 @@ def main() -> int:
     except (AttributeError, ValueError):
         pass
 
+    # ---- output: stdout pipe (live TX) or buffered file (capture) ----------
+    to_stdout = args.output in ("-", "/dev/stdout")
+    out = None
+    if to_stdout:
+        out = sys.stdout.buffer
+    else:
+        try:
+            out = open(args.output, "wb", buffering=FILE_BUF_BYTES)
+        except OSError as exc:
+            log("[zmq->hackrf] cannot open output file '%s': %s"
+                % (args.output, exc))
+            return 2
+
     log("[zmq->hackrf] starting bridge")
     log("[zmq->hackrf] connecting REQ socket to %s" % args.port)
-    log("[zmq->hackrf] sample-rate %.3f MHz, scale=%s"
+    log("[zmq->hackrf] sample-rate %.3f MHz, scale=%s, output=%s%s"
         % (args.sample_rate / 1e6,
            ("fixed %.3f" % args.fixed_scale) if args.fixed_scale > 0
-           else "auto peak %d" % peak))
+           else "auto peak %d" % peak,
+           "stdout (pipe)" if to_stdout else args.output,
+           (", stop at %.1fs signal" % args.max_seconds)
+           if target_samples else ""))
 
     ctx = zmq.Context()
     sock = make_req_socket(ctx, args.port)
-    log("[zmq->hackrf] connected, waiting for srsENB ...")
+    log("[zmq->hackrf] connected, waiting for srsENB/gNB ...")
 
-    out = sys.stdout.buffer
     last_status = time.time()
+    last_progress = last_status
+    rc = 0
+
+    def _progress_bar(pct):
+        width = 30
+        filled = int(round(width * pct / 100.0))
+        bar = "#" * filled + "-" * (width - filled)
+        sys.stderr.write("\r[zmq->hackrf] [%s] %.0f%%" % (bar, pct))
+        sys.stderr.flush()
 
     while running:
+        if target_samples and samples_converted >= target_samples:
+            break
         try:
-            sock.send(b"REQ", zmq.NOBLOCK)
+            # With REQ_RELAXED this send is always legal, even if the
+            # previous request never got a reply.
+            sock.send(REQUEST_PAYLOAD)
 
             if sock.poll(RECV_TIMEOUT_MS):
                 data = sock.recv()
+
+                # A frame must be a whole number of complex64 samples.
+                # Skip (and count) anything else instead of crashing.
+                if not data or (len(data) % np.dtype(np.complex64).itemsize):
+                    bad_frames += 1
+                    log("[zmq->hackrf] skipping malformed frame: %d bytes"
+                        % len(data))
+                    continue
+
                 samples = np.frombuffer(data, dtype=np.complex64)
-                if samples.size:
-                    out.write(float_to_int8(samples, peak, args.fixed_scale))
+                out.write(float_to_int8(samples, peak, args.fixed_scale))
+                if to_stdout:
+                    # Live TX: flush every frame so hackrf_transfer stays
+                    # real-time; file mode flushes on the status cadence.
                     out.flush()
-                    frames_received += 1
-                    samples_converted += samples.size
+                frames_received += 1
+                samples_converted += samples.size
 
                 now = time.time()
-                if now - last_status >= args.status_interval:
+                if args.progress and target_samples:
+                    if now - last_progress >= 0.25:
+                        pct = min(100.0, 100.0 * samples_converted / target_samples)
+                        _progress_bar(pct)
+                        last_progress = now
+                    last_status = now
+                elif now - last_status >= args.status_interval:
+                    if not to_stdout:
+                        out.flush()
                     log("[zmq->hackrf] %d frames, %.2fM samples (%.1fs signal)"
                         % (frames_received, samples_converted / 1e6,
                            samples_converted / args.sample_rate))
                     last_status = now
             else:
-                # Timeout: reset the REQ/REP state machine and retry.
-                log("[zmq->hackrf] timeout, waiting for srsENB to (re)start ...")
-                sock.close()
-                time.sleep(1.0)
-                sock = make_req_socket(ctx, args.port)
+                # Reply timeout: just resend on the SAME socket next loop
+                # (REQ_RELAXED). No close/recreate churn.
+                reply_timeouts += 1
+                log("[zmq->hackrf] reply timeout #%d, resending request "
+                    "(srsENB/gNB up?)" % reply_timeouts)
 
         except zmq.error.Again:
-            sock.close()
-            time.sleep(0.5)
-            sock = make_req_socket(ctx, args.port)
+            # SNDTIMEO fired: peer not draining. Treat like a reply timeout.
+            reply_timeouts += 1
+            log("[zmq->hackrf] send timed out #%d, retrying" % reply_timeouts)
         except zmq.error.ZMQError as exc:
-            log("[zmq->hackrf] ZMQ error: %s" % exc)
-            sock.close()
+            if exc.errno == errno.EINTR:
+                continue  # signal handled via `running`
+            log("[zmq->hackrf] ZMQ error: %s - recreating socket" % exc)
+            try:
+                sock.close()
+            except zmq.error.ZMQError:
+                pass
             time.sleep(0.5)
             sock = make_req_socket(ctx, args.port)
         except BrokenPipeError:
             log("[zmq->hackrf] downstream pipe closed (hackrf_transfer gone)")
             break
+        except OSError as exc:
+            log("[zmq->hackrf] write error: %s" % exc)
+            rc = 1
+            break
 
-    log("[zmq->hackrf] stopped. total %d frames, %.2fM samples"
-        % (frames_received, samples_converted / 1e6))
-    sock.close()
-    ctx.term()
-    return 0
+    try:
+        out.flush()
+    except (BrokenPipeError, OSError):
+        pass
+    if not to_stdout and out is not None:
+        out.close()
+
+    if args.progress and target_samples:
+        sys.stderr.write("\n")
+        sys.stderr.flush()
+
+    log("[zmq->hackrf] stopped. total %d frames, %.2fM samples (%.1fs signal), "
+        "%d reply timeouts, %d malformed frames"
+        % (frames_received, samples_converted / 1e6,
+           samples_converted / args.sample_rate, reply_timeouts, bad_frames))
+    try:
+        sock.close()
+        ctx.term()
+    except zmq.error.ZMQError:
+        pass
+    return rc
 
 
 if __name__ == "__main__":

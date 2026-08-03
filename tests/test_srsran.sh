@@ -17,12 +17,12 @@ fi
 
 section "SIB12 / CMAS capability"
 if [ -x "$SRSENB_BIN" ] && have_cmd strings; then
-    if strings "$SRSENB_BIN" 2>/dev/null | grep -q 'parse_sib12'; then
+    if strings "$SRSENB_BIN" 2>/dev/null | grep 'parse_sib12' >/dev/null 2>&1; then
         t_pass "srsenb has a SIB12 parser (parse_sib12) - CMAS via sib.conf works"
     else
         t_fail "srsenb does not appear to support SIB12 (no parse_sib12 symbol)"
     fi
-    if strings "$SRSENB_BIN" 2>/dev/null | grep -qx 'warning_message'; then
+    if strings "$SRSENB_BIN" 2>/dev/null | grep -x 'warning_message' >/dev/null 2>&1; then
         t_pass "srsenb knows the 'warning_message' config field"
     else
         t_warn "srsenb 'warning_message' field not found via strings"
@@ -33,9 +33,9 @@ fi
 
 section "ZMQ RF plugin (HackRF path dependency)"
 _zmq_ok=0
-if [ -x "$SRSENB_BIN" ] && "$SRSENB_BIN" --version 2>&1 | grep -q 'libsrsran_rf_zmq'; then
+if [ -x "$SRSENB_BIN" ] && "$SRSENB_BIN" --version 2>&1 | grep 'libsrsran_rf_zmq' >/dev/null 2>&1; then
     _zmq_ok=1
-elif have_cmd ldconfig && ldconfig -p 2>/dev/null | grep -q 'libsrsran_rf_zmq'; then
+elif have_cmd ldconfig && ldconfig -p 2>/dev/null | grep 'libsrsran_rf_zmq' >/dev/null 2>&1; then
     _zmq_ok=1
 elif ls /usr/local/lib/libsrsran_rf_zmq.so* >/dev/null 2>&1; then
     _zmq_ok=1

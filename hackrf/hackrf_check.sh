@@ -73,7 +73,7 @@ else
 fi
 
 # --- live ZMQ port (only meaningful while a session runs) ------------------
-if ss -tlnH 2>/dev/null | grep -q ":${ZMQ_TX_PORT_NUM}[[:space:]]"; then
+if ss -tlnH 2>/dev/null | grep ":${ZMQ_TX_PORT_NUM}[[:space:]]" >/dev/null 2>&1; then
     pass "srsENB ZMQ tx_port ${ZMQ_TX_PORT_NUM} is listening (session active)"
 else
     warn "srsENB ZMQ tx_port ${ZMQ_TX_PORT_NUM} not listening (start srsENB to transmit)"

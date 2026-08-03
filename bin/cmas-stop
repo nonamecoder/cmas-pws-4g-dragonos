@@ -1,3 +1,0 @@
-#!/bin/bash
-# bin/cmas-stop - wrapper to stop the CMAS base station
-exec /usr/src/cmas-pws-4g-dragonos/scripts/stop_cmas.sh "$@"

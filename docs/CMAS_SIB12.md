@@ -53,9 +53,9 @@ sib1 =
 sib12 =
 {
     message_id        = 0x1112;            # Presidential Alert (cannot be silenced)
-    serial_num        = 0x3001;            # bump to force handsets to re-show
+    serial_num        = 0x0C00;            # bump to force handsets to re-show
     data_coding_scheme = 0x01;             # 0x01 = GSM 7-bit default, English
-    warning_message   = "Message from your supreme leader. Trust me. tinyurl.com/yc56djp8";
+    warning_message   = "WIRELESS EMERGENCY ALERT - DRAGONOS";
 };
 ```
 
@@ -78,11 +78,18 @@ The project default is `0x1112` so the alert reliably displays on a test handset
 
 Handsets de-duplicate a warning by `(message_id, serial_num)`. If you re-send the
 same pair, a phone that already showed it may ignore the repeat. To force a fresh
-alert without changing the text, **increment `serial_num`** (e.g. `0x3001` →
-`0x3002`) and restart srsENB.
+alert without changing the text, **increment `serial_num`** (e.g. `0x0C00` →
+`0x0C01`) and restart srsENB.
 
 The serial number also encodes a *geographical scope* and *message code* per
 3GPP; for test purposes any changing value works.
+
+The add-on's helpers (`scripts/cmas_common.sh`) auto-increment the serial on
+every start so you never have to hand-edit it. Each alert type owns a base
+spaced `0x400` apart — Presidential `0x0C00`, Extreme `0x1000`, Severe
+`0x1400`, AMBER `0x1800`, RMT `0x1C00`, Exercise `0x2000`, Operator `0x2400` —
+and the low 10 bits are the TS 23.041 update number, incremented per broadcast
+and wrapping 1023 → 0 (1024 distinct serials per type before any reuse).
 
 ## `data_coding_scheme`
 
@@ -105,14 +112,14 @@ message.
 sudo scripts/update_alert.sh "CIVIL EMERGENCY: this is only a test."
 
 # or edit config/sib.conf by hand, then restart:
-sudo cmas-stop && sudo cmas-start
+sudo cmas4g-stop && sudo cmas4g-start
 ```
 
 Changes take effect only after srsENB restarts (SIB content is read at startup).
 
 ## Confirming it is on the air
 
-- `cmas-verify` / `scripts/verify.sh` — checks processes, S1, and that SIB12 is
+- `cmas4g-verify` / `scripts/verify_cmas.sh` — checks processes, S1, and that SIB12 is
   scheduled/configured.
 - `tests/run-tests.sh` — static validation of the `sib12` block and scheduling.
 - Wireshark on `/tmp/enb_mac.pcap` — look for the BCCH SI message carrying

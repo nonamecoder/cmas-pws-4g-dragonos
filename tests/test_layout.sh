@@ -13,20 +13,17 @@ for d in bin config hackrf scripts docs tests; do
     else t_fail "directory $d/ missing"; fi
 done
 
-# Top-level entry points (owned by other components; warn rather than hard-fail
-# if a parallel build hasn't produced them yet, but they are expected at install
-# time).
+# Top-level entry point.
 if [ -f "$CMAS_ROOT/install.sh" ]; then
     assert_exe "$CMAS_ROOT/install.sh" "install.sh"
 else
-    t_warn "install.sh not present yet ($CMAS_ROOT/install.sh)"
+    t_fail "install.sh missing ($CMAS_ROOT/install.sh)"
 fi
 
-if [ -e "$CMAS_ROOT/cmas-menu" ]; then
-    t_pass "cmas-menu present"
-else
-    t_warn "cmas-menu not present yet ($CMAS_ROOT/cmas-menu)"
-fi
+# Command wrappers installed by install.sh.
+for w in cmas4g-menu cmas4g-start cmas4g-stop cmas4g-restart cmas4g-verify cmas4g-test; do
+    assert_exe "$CMAS_ROOT/bin/$w" "bin/$w"
+done
 
 # Documentation (this component).
 section "Documentation"
@@ -48,5 +45,33 @@ if [ -f "$CMAS_ROOT/hackrf/hackrf_tx.sh" ]; then
 else
     t_warn "hackrf/hackrf_tx.sh not present yet"
 fi
+
+# Every shipped shell script must at least parse (guards against stale copies
+# with syntax errors; catches the class of breakage found in old duplicates).
+section "Shell syntax (bash -n)"
+_sh_fail=0
+for f in "$CMAS_ROOT"/install.sh "$CMAS_ROOT"/bin/* "$CMAS_ROOT"/scripts/*.sh \
+         "$CMAS_ROOT"/hackrf/*.sh "$CMAS_ROOT"/config/switch_band.sh \
+         "$CMAS_ROOT"/tests/*.sh; do
+    [ -f "$f" ] || continue
+    if ! bash -n "$f" 2>/dev/null; then
+        t_fail "syntax error in ${f#"$CMAS_ROOT"/}"
+        _sh_fail=1
+    fi
+done
+[ "$_sh_fail" -eq 0 ] && t_pass "all shell scripts parse (bash -n)"
+
+# The Python bridges must compile too (in-memory compile; py_compile would
+# fail on a root-owned __pycache__ even for valid files).
+section "Python syntax"
+_py_fail=0
+for f in "$CMAS_ROOT"/hackrf/*.py; do
+    [ -f "$f" ] || continue
+    if ! python3 -c 'import sys; compile(open(sys.argv[1]).read(), sys.argv[1], "exec")' "$f" 2>/dev/null; then
+        t_fail "python compile error in ${f#"$CMAS_ROOT"/}"
+        _py_fail=1
+    fi
+done
+[ "$_py_fail" -eq 0 ] && t_pass "all hackrf/*.py compile"
 
 maybe_standalone_summary

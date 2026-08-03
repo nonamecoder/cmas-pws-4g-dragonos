@@ -1,0 +1,13 @@
+# CMAS-HackRF Requirements
+# Install with: pip install -r requirements.txt
+
+# Core dependencies
+numpy>=1.21.0
+scipy>=1.7.0
+
+# HackRF Python bindings
+# Install from source: https://github.com/greatscottgadgets/hackrf/tree/master/host/python
+python-hackrf>=0.3
+
+# Optional but recommended
+# pyusb>=1.2.1  # For HackRF USB communication

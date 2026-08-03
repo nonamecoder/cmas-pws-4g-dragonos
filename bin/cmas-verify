@@ -1,3 +1,0 @@
-#!/bin/bash
-# bin/cmas-verify - wrapper to verify CMAS status
-exec /usr/src/cmas-pws-4g-dragonos/scripts/verify_cmas.sh "$@"

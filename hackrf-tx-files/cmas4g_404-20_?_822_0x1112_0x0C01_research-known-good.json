@@ -1,0 +1,17 @@
+{
+  "generated_at": "2026-04-03T00:00:00Z",
+  "generator": "cmas-pws-research (original known-good broadcast waveform)",
+  "plmn": "404-20",
+  "mcc": "404",
+  "mnc": "20",
+  "band": "?",
+  "earfcn": 822,
+  "dl_freq_hz": 1952000000,
+  "sample_rate_hz": 11520000,
+  "duration_seconds": 3.6,
+  "alert_type": "presidential",
+  "message": "AYYAPPAN WAS HERE",
+  "serial": "0x0C01",
+  "bin_file": "/usr/src/cmas-pws-4g-dragonos/hackrf-tx-files/cmas4g_404-20_?_822_0x1112_0x0C01_research-known-good.bin",
+  "note": "Known-good waveform that reliably triggers CMAS alerts on the Pixel 7. Loop with -R."
+}

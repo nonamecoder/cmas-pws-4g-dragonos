@@ -1,0 +1,44 @@
+#!/bin/bash
+#
+# bin/cmas4g-restart - restart the CMAS/ETWS base station
+#
+# Usage: sudo cmas4g-restart [usrp|hackrf] [-y|--yes]
+# With no RF-mode argument it restarts with the persisted RF backend (see
+# cmas4g-menu option 8), defaulting to usrp. The typed RF confirmation gate
+# applies as in cmas4g-start; -y/--yes (or CMAS_ASSUME_CAGE=1) bypasses it.
+
+set -uo pipefail
+
+# Resolve through the /usr/local/bin symlink to find the project root.
+BIN_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+PROJECT_ROOT="$(dirname "$BIN_DIR")"
+source "$PROJECT_ROOT/scripts/cmas_common.sh"
+
+MODE=""
+YES_FLAG=""
+for arg in "$@"; do
+    case "$arg" in
+        -h|--help|help)
+            cat <<EOF
+Usage: $(basename "$0") [usrp|hackrf] [-y|--yes]
+
+Stop then start the CMAS/ETWS base station. With no RF-mode argument the
+persisted RF backend is used (default: usrp). -y/--yes skips the typed
+'Type YES to transmit' confirmation gate (same as CMAS_ASSUME_CAGE=1).
+EOF
+            exit 0
+            ;;
+        -y|--yes) YES_FLAG="-y" ;;
+        --usrp|--hackrf) MODE="${arg#--}" ;;
+        usrp|hackrf) MODE="$arg" ;;
+        *)
+            echo "Unknown argument '$arg'; use 'usrp', 'hackrf' or -y/--yes (try --help)" >&2
+            exit 1
+            ;;
+    esac
+done
+[ -z "$MODE" ] && MODE="$(get_rf_mode)"
+
+"$STOP_CMAS" || true
+sleep 2
+exec "$START_CMAS" "$MODE" $YES_FLAG

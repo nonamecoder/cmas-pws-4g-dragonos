@@ -34,11 +34,11 @@ needed**; the add-on is configuration + orchestration only.
 | Key | Value |
 |-----|-------|
 | PLMN | MCC `001`, MNC `01` (`001-01`) |
-| Test IMSI | `001010123456789` (in `config/user_db.csv`) |
+| SIM database | Stock srsRAN `/etc/srsran/user_db.csv` (`config/user_db.csv.example` ships in the repo) |
 | USRP carrier | EARFCN `650` → DL 1935.0 MHz / UL 1855.0 MHz, Band 2 FDD |
 | HackRF ZMQ tx_port | `tcp://127.0.0.1:2000` |
 | HackRF/eNB sample rate | `base_srate = 11.52e6` == `hackrf_transfer -s 11520000` |
-| CMAS message | `Message from your supreme leader. Trust me. tinyurl.com/yc56djp8` |
+| CMAS message | `WIRELESS EMERGENCY ALERT - DRAGONOS` |
 | CMAS message id | `0x1112` (Presidential) |
 
 EARFCN↔frequency (Band 2): `DL = 1930 + 0.1·(EARFCN − 600)` MHz.
@@ -62,10 +62,10 @@ Both RF paths broadcast the identical SIB12 defined once in `config/sib.conf`.
 
 | Path | Owner concern | Notes |
 |------|---------------|-------|
-| `install.sh` | install | Copies configs, links `cmas-*` into `/usr/local/bin`. Must NOT build srsRAN. |
-| `cmas-menu` | UX | Interactive menu (start/stop/message/band/verify/logs). |
-| `bin/` | commands | `cmas-*` shortcuts installed to `/usr/local/bin`. |
-| `config/` | RF + core + SIB | `enb.conf`, `enb_usrp.conf`, `enb_hackrf.conf`, `epc.conf`, `sib.conf`, `rr.conf`, `rb.conf`, `user_db.csv`, band switching. |
+| `install.sh` | install | Links `cmas4g-*` (plus legacy `cmas-*` aliases) into `/usr/local/bin`, runs static self-tests. Must NOT build srsRAN. |
+| `bin/cmas4g-menu` | UX | Interactive menu (start/stop, message, type, serials, band, PLMN, RF backend, logs, tests, verify). |
+| `bin/` | commands | `cmas4g-*` shortcuts installed to `/usr/local/bin`. |
+| `config/` | RF + core + SIB | `enb.conf`, `enb_usrp.conf`, `enb_hackrf.conf`, `epc.conf`, `sib.conf`, `rr.conf`, `rb.conf`, `user_db.csv.example`, band switching. |
 | `hackrf/` | HackRF path | `zmq_to_hackrf_pipe.py` (primary), `zmq_to_hackrf.py` (optional all-python), `hackrf_tx.sh`, `hackrf_check.sh`, `requirements.txt`, `README.md`. |
 | `scripts/` | orchestration | start/stop/verify/update/monitor helpers. |
 | `docs/` | documentation | This directory. |
@@ -73,8 +73,9 @@ Both RF paths broadcast the identical SIB12 defined once in `config/sib.conf`.
 
 ## Config contract (what the parts must agree on)
 
-1. **PLMN** `001-01` — `mcc`/`mnc` in the eNB config(s) **and** `epc.conf`, and
-   the IMSI prefix in `user_db.csv` (`00101...`).
+1. **PLMN** `001-01` — `mcc`/`mnc` in the eNB config(s) **and** `epc.conf`.
+   The HSS database is the stock srsRAN `/etc/srsran/user_db.csv`; add an IMSI
+   with the matching `00101...` prefix there.
 2. **SIB12 present + scheduled** — `config/sib.conf` has a `sib12` block AND its
    `sib1.sched_info` includes `si_mapping_info = [ 12 ]`. Both are required.
 3. **SIB12 fields** — `message_id`, `serial_num`, `data_coding_scheme`,
@@ -85,7 +86,8 @@ Both RF paths broadcast the identical SIB12 defined once in `config/sib.conf`.
    `device_args` containing `tx_port=tcp://127.0.0.1:2000` and
    `base_srate=11.52e6`. The HackRF `-s` MUST equal that `base_srate`. Frequency
    is set on `hackrf_transfer`, not in the eNB config.
-6. **Runtime artifacts** — logs at `/tmp/enb.log`, `/tmp/enb_stdout.log`,
+6. **Runtime artifacts** — stdout logs at `/tmp/cmas_enb.log`,
+   `/tmp/cmas_epc.log`, `/tmp/cmas_hackrf.log`; srsRAN file logs `/tmp/enb.log`,
    `/tmp/epc.log`; MAC PCAP `/tmp/enb_mac.pcap`. Stop = `pkill -x srsenb srsepc`
    (+ `hackrf_transfer` for the HackRF path).
 
@@ -96,34 +98,41 @@ The tests in `tests/` encode this contract; if you change a default, update both
 
 | Command | Underlying script |
 |---------|-------------------|
-| `cmas-menu`   | `cmas-menu` / `scripts/...` |
-| `cmas-start`  | `scripts/start_epc.sh` + `scripts/start_enb.sh` |
-| `cmas-stop`   | `scripts/stop_all.sh` |
-| `cmas-verify` | `scripts/verify.sh` |
-| `cmas-test`   | `tests/run-tests.sh` |
+| `cmas4g-menu`   | `scripts/cmas4g-menu.sh` |
+| `cmas4g-start [usrp\|hackrf]` | `scripts/start_cmas.sh` (self-contained: bumps the serial, starts srsepc + srsenb directly; `hackrf` adds the `hackrf/hackrf_tx.sh` TX stage) |
+| `cmas4g-stop`   | `scripts/stop_cmas.sh` |
+| `cmas4g-restart [usrp\|hackrf]` | `bin/cmas4g-restart` (stop + start via `scripts/cmas_common.sh`) |
+| `cmas4g-verify` | `scripts/verify_cmas.sh` |
+| `cmas4g-test`   | `tests/run-tests.sh` |
 
-(Names may vary slightly by `install.sh`; docs list both the `cmas-*` form and
-the `scripts/*.sh` form.)
+(Names may vary slightly by `install.sh`; docs list both the `cmas4g-*` form and
+the `scripts/*.sh` form.  There are no generic `cmas-*` aliases — everything is
+prefixed `cmas4g-*` to avoid confusion with the separate 5G stack.)
 
 ## Testing
 
 `tests/run-tests.sh` runs layered checks:
 
-- `test_layout.sh` — directory/exe presence.
+- `test_layout.sh` — directory/exe presence, shell/python syntax of shipped scripts.
 - `test_config.sh` — PLMN, IMSI, EARFCN, SIB12 block + scheduling, message id +
-  length.
+  length, `set_plmn` round-trip (temp copies).
+- `test_serial.sh` — serial-number auto-increment (per-type bases, 10-bit
+  update-number wrap 1023→0, per-type independence) against temp state.
+- `test_bands.sh` — EARFCN helpers and `switch_band.sh` presets/explicit/errors
+  against a temp config dir.
 - `test_srsran.sh` — system srsRAN present, SIB12-capable, invariants intact.
-- `test_hackrf.sh` — ZMQ port/sample-rate contract, bridge present.
+- `test_hackrf.sh` — ZMQ port/sample-rate contract, bridge present, bridge
+  int8 data path, bridge capture mode (ZMQ loopback), `hackrf_transfer` RX.
 - `test_runtime.sh` — (only if services are up) processes, S1, SIB12 activity.
 
 Static checks (`--static`) are safe to run anywhere; they touch no radio.
 
 ## Known cross-component notes
 
-- The optional `hackrf/zmq_to_hackrf.py` (all-Python path) historically shipped a
-  stale `--freq` default (2655 MHz) and comment for EARFCN 3350; the project
-  default is now **Band 2 / EARFCN 650 → 1935 MHz**. Always pass `--freq`/
-  `--earfcn` explicitly to the all-Python bridge.
+- The optional `hackrf/zmq_to_hackrf.py` (all-Python path) takes `--freq` in Hz
+  (default 1935e6 = the project Band 2 / EARFCN 650 carrier); it has no
+  `--earfcn` flag. The primary pipe bridge + `hackrf_tx.sh` derive the
+  frequency from the EARFCN for you.
 
 ## Roadmap ideas
 

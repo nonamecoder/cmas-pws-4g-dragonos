@@ -1,3 +1,0 @@
-#!/bin/bash
-# bin/cmas-test - wrapper to run the self-test suite
-exec /usr/src/cmas-pws-4g-dragonos/tests/run-tests.sh "$@"

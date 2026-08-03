@@ -2,8 +2,10 @@
 *.log
 *.pcap
 *.pcapng
-*.csv
 *.json
+
+# NOTE: config/user_db.csv is a REQUIRED project config (HSS user database) -
+# do not ignore *.csv here or a fresh clone will be missing it.
 
 # Python
 __pycache__/

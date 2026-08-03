@@ -1,0 +1,3 @@
+#!/bin/bash
+# bin/cmas4g-start - wrapper to start the CMAS base station
+exec "$(dirname "$(readlink -f "$0")")/../scripts/start_cmas.sh" "$@"

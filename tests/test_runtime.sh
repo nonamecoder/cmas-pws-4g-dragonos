@@ -13,7 +13,7 @@ pgrep -x srsenb >/dev/null 2>&1 && enb_up=1
 pgrep -x srsepc >/dev/null 2>&1 && epc_up=1
 
 if [ "$enb_up" -eq 0 ] && [ "$epc_up" -eq 0 ]; then
-    t_skip "srsenb/srsepc not running - start with 'cmas-start' to run runtime checks"
+    t_skip "srsenb/srsepc not running - start with 'cmas4g-start' to run runtime checks"
     maybe_standalone_summary
     return 0 2>/dev/null || exit 0
 fi
@@ -52,9 +52,9 @@ fi
 
 # RF front-end hints
 if [ "$enb_up" -eq 1 ]; then
-    if ss -tlnH 2>/dev/null | grep -q ":${EXP_ZMQ_PORT}[[:space:]]"; then
+    if ss -tlnH 2>/dev/null | grep ":${EXP_ZMQ_PORT}[[:space:]]" >/dev/null 2>&1; then
         t_info "ZMQ port $EXP_ZMQ_PORT is listening - HackRF path active"
-    elif have_cmd uhd_find_devices && uhd_find_devices 2>/dev/null | grep -qiE 'b200|b210'; then
+    elif have_cmd uhd_find_devices && uhd_find_devices 2>/dev/null | grep -iE 'b200|b210' >/dev/null 2>&1; then
         t_info "USRP B200/B210 detected - USRP path active"
     fi
 fi

@@ -1,18 +1,22 @@
 #!/bin/bash
 # tests/test_config.sh - verify the srsRAN configs carry the DragonOS CMAS
-# defaults: PLMN 001-01, test IMSI, USRP EARFCN 650, and a scheduled SIB12
+# defaults: PLMN 404-20, test IMSI, EARFCN 822, and a scheduled SIB12
 # Presidential-alert message. Run standalone or via tests/run-tests.sh.
 
 set -u
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+source "$CMAS_ROOT/scripts/cmas_common.sh"
 
 ENB_CONFS=("$CFG_DIR/enb_usrp.conf" "$CFG_DIR/enb_hackrf.conf" "$CFG_DIR/enb.conf")
 EPC_CONF="$CFG_DIR/epc.conf"
 SIB_CONF="$CFG_DIR/sib.conf"
-USERDB="$CFG_DIR/user_db.csv"
+# The add-on intentionally uses the stock srsRAN user_db.csv (usually
+# /etc/srsran/user_db.csv) instead of shipping credentials in the repo.
+USERDB="$(cfg_value "$EPC_CONF" db_file 2>/dev/null || true)"
+[ -z "$USERDB" ] && USERDB="/etc/srsran/user_db.csv"
 
 # -------- PLMN (MCC/MNC) ----------------------------------------------------
-section "PLMN 001-01"
+section "PLMN 404-20"
 
 check_plmn_in() {  # file label
     local file="$1" label="$2" mcc mnc
@@ -34,26 +38,66 @@ done
 [ "$_enb_seen" -eq 0 ] && t_fail "no eNB config found in $CFG_DIR (enb*.conf)"
 check_plmn_in "$EPC_CONF" "epc.conf"
 
+# -------- PLMN switching (set_plmn on temp copies; live configs untouched) --
+section "PLMN switching (set_plmn)"
+TMPD_PLMN="$(mktemp -d)"
+for f in enb_usrp.conf enb_hackrf.conf enb.conf epc.conf; do
+    [ -f "$CFG_DIR/$f" ] && cp "$CFG_DIR/$f" "$TMPD_PLMN/$f"
+done
+# Point the cmas_common.sh path vars at the temp copies.
+ENB_USRP_CONF="$TMPD_PLMN/enb_usrp.conf"
+ENB_HACKRF_CONF="$TMPD_PLMN/enb_hackrf.conf"
+EPC_CONF="$TMPD_PLMN/epc.conf"
+CONFIG_DIR="$TMPD_PLMN"
+set_plmn 999 70
+_plmn_ok=1
+for f in enb_usrp.conf enb_hackrf.conf enb.conf epc.conf; do
+    [ -f "$TMPD_PLMN/$f" ] || continue
+    _mcc="$(cfg_value "$TMPD_PLMN/$f" mcc)"
+    _mnc="$(cfg_value "$TMPD_PLMN/$f" mnc)"
+    if [ "$_mcc" != "999" ] || [ "$_mnc" != "70" ]; then
+        t_fail "set_plmn: $f has mcc/mnc $_mcc/$_mnc (expected 999/70)"
+        _plmn_ok=0
+    fi
+done
+[ "$_plmn_ok" -eq 1 ] && t_pass "set_plmn wrote mcc=999 mnc=70 to all eNB/EPC configs"
+if [ "$(get_mcc)" = "999" ] && [ "$(get_mnc)" = "70" ]; then
+    t_pass "get_mcc/get_mnc read back 999/70"
+else
+    t_fail "get_mcc/get_mnc = $(get_mcc)/$(get_mnc) (expected 999/70)"
+fi
+rm -rf "$TMPD_PLMN"
+
 # -------- Test IMSI ---------------------------------------------------------
 section "Test IMSI in user_db.csv"
+
+# The add-on must NOT ship credentials in the repo; db_file should point to the
+# stock srsRAN database (typically /etc/srsran/user_db.csv).
+if [[ "$USERDB" == "$CFG_DIR"* ]]; then
+    t_fail "db_file points inside the project dir ($USERDB); move SIM credentials to /etc/srsran/user_db.csv"
+else
+    t_pass "db_file points outside the project repo ($USERDB)"
+fi
+
 if [ -f "$USERDB" ]; then
-    if grep -q "$EXP_IMSI" "$USERDB"; then
-        t_pass "IMSI $EXP_IMSI present in user_db.csv"
+    t_pass "user_db.csv exists at $USERDB"
+    if grep -qE '^[[:space:]]*[^#]' "$USERDB"; then
+        t_pass "user_db.csv contains at least one UE entry"
     else
-        t_fail "IMSI $EXP_IMSI not found in user_db.csv"
+        t_fail "user_db.csv is empty; add your SIM (IMSI/Ki/OPc) to $USERDB"
     fi
-    # IMSI must encode the test PLMN prefix 00101
+    # IMSI should encode the configured PLMN prefix for a working attach
     if grep -qE "(^|,)${EXP_MCC}${EXP_MNC}[0-9]{10}(,|$)" "$USERDB"; then
-        t_pass "an IMSI with PLMN prefix 00101 present"
+        t_pass "an IMSI with PLMN prefix ${EXP_MCC}${EXP_MNC} present"
     else
-        t_warn "no IMSI with PLMN prefix 00101 present"
+        t_warn "no IMSI with PLMN prefix ${EXP_MCC}${EXP_MNC} present (CMAS broadcast still works, but UE attach will fail)"
     fi
 else
     t_fail "user_db.csv missing ($USERDB)"
 fi
 
-# -------- USRP carrier (EARFCN 650 -> DL 1935.0 MHz) ---------------------------------------
-section "USRP carrier (EARFCN 650 -> DL 1935.0 MHz)"
+# -------- Carrier (EARFCN 822 -> DL 1952.2 MHz) ---------------------------------------
+section "Carrier (EARFCN 822 -> DL 1952.2 MHz)"
 _earfcn_file="$(first_existing "$CFG_DIR/enb_usrp.conf" "$CFG_DIR/enb.conf")" || true
 if [ -n "${_earfcn_file:-}" ]; then
     earfcn="$(cfg_value "$_earfcn_file" dl_earfcn)"
@@ -126,6 +170,15 @@ else
             t_pass "warning_message matches the documented default"
         else
             t_warn "warning_message is customised: \"$msg\""
+        fi
+        # GSM 03.38 7-bit basic alphabet: letters, digits, space and common
+        # punctuation. The CMAS broadcast packs warning_message as GSM-7, so
+        # anything outside the basic set (non-ASCII/control or [ ] { } \ ~ ^ | `)
+        # would not survive the air interface.
+        if LC_ALL=C grep -q '[^ -~]' <<<"$msg" || grep -qF -e '[' -e ']' -e '{' -e '}' -e '\' -e '~' -e '^' -e '|' -e '`' <<<"$msg"; then
+            t_fail "warning_message has chars outside the GSM-7 basic alphabet"
+        else
+            t_pass "warning_message is GSM-7 safe (data_coding_scheme 0x01)"
         fi
     fi
 fi

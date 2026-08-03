@@ -1,0 +1,3 @@
+#!/bin/bash
+# bin/cmas4g-test - wrapper to run the self-test suite
+exec "$(dirname "$(readlink -f "$0")")/../tests/run-tests.sh" "$@"

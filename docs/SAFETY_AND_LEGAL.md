@@ -38,7 +38,7 @@ You are solely responsible for operating it lawfully. Use it only:
 
 - inside a Faraday cage / shielded room with no leakage,
 - on **test PLMNs only** — this box uses `001-01`,
-- with **test SIMs / test handsets you own** (test IMSI `001010123456789`),
+- with **test SIMs / test handsets you own** (add the IMSI/Ki/OPc to `/etc/srsran/user_db.csv`),
 - under any authorization your jurisdiction and institution require.
 
 ## Operating checklist
@@ -53,12 +53,12 @@ Before you start a transmission:
 - [ ] `tx_gain` (USRP) / `--gain` (HackRF) is as **low** as works — start low and
       raise only if the handset won't camp; add attenuators if available.
 - [ ] You are authorized to run this in this location.
-- [ ] You can stop instantly: `sudo cmas-stop` (and `pkill -x hackrf_transfer`
+- [ ] You can stop instantly: `sudo cmas4g-stop` (and `pkill -x hackrf_transfer`
       for the HackRF path).
 
 After the test:
 
-- [ ] Stop all transmission (`cmas-stop`); confirm `srsenb`/`srsepc` are gone.
+- [ ] Stop all transmission (`cmas4g-stop`); confirm `srsenb`/`srsepc` are gone.
 - [ ] Power down / disconnect the SDR.
 
 ## What this add-on deliberately does NOT do
@@ -66,7 +66,7 @@ After the test:
 - It does not rebuild or modify the system srsRAN, its binaries, libraries, or
   the `/etc/srsran/` defaults — it only adds its own configs and scripts.
 - It defaults to a **test PLMN** and a clearly-labeled test message
-  (`Message from your supreme leader. Trust me. tinyurl.com/yc56djp8`), not a realistic spoof.
+  (`WIRELESS EMERGENCY ALERT - DRAGONOS`), not a realistic spoof.
 
 Keep it that way. If you change the PLMN to a real operator or remove the "test"
 labeling, you have crossed from research into an attack on the public.

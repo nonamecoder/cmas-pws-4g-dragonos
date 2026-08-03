@@ -1,0 +1,3 @@
+#!/bin/bash
+# bin/cmas4g-stop - wrapper to stop the CMAS base station
+exec "$(dirname "$(readlink -f "$0")")/../scripts/stop_cmas.sh" "$@"

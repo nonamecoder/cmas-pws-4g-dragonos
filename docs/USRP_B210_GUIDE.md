@@ -45,10 +45,13 @@ mnc = 01
 
 [rf]
 dl_earfcn  = 650
-tx_gain    = 89            # start LOW; raise only as needed inside the cage
+tx_gain    = 80            # start LOW; raise only as needed inside the cage
+                           # (B210 maximum is 89.8 dB)
 rx_gain    = 60
-device_name = uhd          # or "auto"
-device_args = type=b200,serial=8002652   # B210 args
+# device_name not set -> "auto" (UHD is picked up automatically)
+device_args = type=b200    # add ",serial=<your B210 serial>" to pin a unit
+# clock source: append ",clock_source=external" (10 MHz ref) or
+# ",clock_source=gpsdo" — or use menu option 8 / CMAS_CLOCK
 ```
 
 CMAS content is **not** here — it lives in `config/sib.conf` (`sib12` block) and
@@ -62,12 +65,12 @@ is scheduled by `config/sib.conf`'s `sib1` (`si_mapping_info = [ 12 ]`). See
 ## 3. Run
 
 ```bash
-sudo cmas-start                 # starts srsEPC then srsENB (USRP)
+sudo cmas4g-start                 # starts srsEPC then srsENB (USRP)
 # under the hood: srsepc config/epc.conf  &  srsenb config/enb_usrp.conf
 
 # logs
-tail -f /tmp/enb_stdout.log     # eNB stdout (RF init, PHY)
-tail -f /tmp/epc.log            # core / S1
+tail -f /tmp/cmas_enb.log       # eNB stdout (RF init, PHY)
+tail -f /tmp/cmas_epc.log       # core / S1
 ```
 
 Healthy startup shows UHD opening the B200, setting the TX/RX frequency near
@@ -77,7 +80,7 @@ connects.
 ## 4. Verify the broadcast
 
 ```bash
-cmas-verify
+cmas4g-verify
 ```
 
 Look for: both `srsenb` and `srsepc` running, S1 up, and SIB12 scheduled. To see
@@ -94,7 +97,7 @@ This rewrites the active EARFCN (and any band-dependent RF settings) in the eNB
 config. Restart the cell afterward:
 
 ```bash
-sudo cmas-stop && sudo cmas-start
+sudo cmas4g-stop && sudo cmas4g-start
 ```
 
 Pick a band your test handset actually supports, and remember the carrier must
@@ -106,7 +109,7 @@ stay inside your shielded enclosure.
   switch to a band it does), and confirm PLMN `001-01` is selectable (manual
   network selection helps on some phones).
 - **Underruns (`U` / late) in eNB log:** CPU starvation. Set the CPU governor to
-  `performance` and close other SDR tools; `start_enb.sh` does this where it can.
+  `performance` and close other SDR tools; reduce `n_prb` if it persists.
 - **Alert never shows but cell is fine:** check `config/sib.conf` actually
   contains a `sib12` block *and* `sib1` schedules SIB12 — see
   [`CMAS_SIB12.md`](CMAS_SIB12.md) and [`TROUBLESHOOTING.md`](TROUBLESHOOTING.md).

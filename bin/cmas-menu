@@ -1,8 +1,0 @@
-#!/bin/bash
-#
-# bin/cmas-menu - interactive CMAS/ETWS base-station menu
-#
-# Installed to /usr/local/bin/cmas-menu by install.sh.
-# This is a thin wrapper around the real menu in scripts/.
-
-exec /usr/src/cmas-pws-4g-dragonos/scripts/cmas-menu.sh "$@"

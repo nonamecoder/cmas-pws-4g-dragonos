@@ -1,0 +1,7 @@
+#!/bin/bash
+#
+# bin/cmas4g-menu - interactive CMAS/ETWS base-station menu (4G/LTE)
+#
+# Thin wrapper around scripts/cmas4g-menu.sh.
+
+exec "$(dirname "$(readlink -f "$0")")/../scripts/cmas4g-menu.sh" "$@"

@@ -22,19 +22,20 @@ CFG_DIR="$CMAS_ROOT/config"
 # ---- canonical default parameters (the spec for this box) ------------------
 EXP_MCC="001"
 EXP_MNC="01"
-EXP_IMSI="001010123456789"
-EXP_EARFCN="650"            # USRP B210, Band 2 FDD
-EXP_DL_MHZ="1935.0"          # EARFCN 650 downlink
+EXP_EARFCN="822"            # Band 2 FDD, downlink 1952.2 MHz
+EXP_DL_MHZ="1952.2"          # EARFCN 822 downlink
 EXP_MSG_ID="0x1112"          # Presidential Alert
-EXP_MSG="Message from your supreme leader. Trust me. tinyurl.com/yc56djp8"
+EXP_MSG="WIRELESS EMERGENCY ALERT - DRAGONOS"
 EXP_ZMQ_PORT="2000"          # HackRF ZMQ tx_port
 EXP_ZMQ_TXPORT="tcp://127.0.0.1:2000"
 EXP_SRATE="11.52e6"          # base_srate == hackrf_transfer -s 11520000
 MSG_MAX_LEN=93               # single-segment SIB12 GSM 7-bit limit
 
-# system srsRAN (must exist, must NOT be rebuilt/modified by this add-on)
-SRSENB_BIN="/usr/local/bin/srsenb"
-SRSEPC_BIN="/usr/local/bin/srsepc"
+# system srsRAN (must exist, must NOT be rebuilt/modified by this add-on).
+# Resolved via PATH so both layouts work: DragonOS deb (/usr/bin) and source
+# builds (/usr/local/bin).
+SRSENB_BIN="$(command -v srsenb || echo /usr/local/bin/srsenb)"
+SRSEPC_BIN="$(command -v srsepc || echo /usr/local/bin/srsepc)"
 
 # ---- counters --------------------------------------------------------------
 PASS=0
