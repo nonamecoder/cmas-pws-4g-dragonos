@@ -14,7 +14,7 @@ modify srsRAN:
   `/etc/srsran/*` defaults or `/usr/src/srsRAN_4G/`.
 
 **Developed by Ayyappan Rajesh** — [linkedin.com/in/ayyappan-rajesh](https://www.linkedin.com/in/ayyappan-rajesh/)  
-**DragonOS integration by Cemaxecuter** — [cemaxecuter.com](https://cemaxecuter.com/)
+**DragonOS integration by Cemaxecuter** — [cemaxecuter]([https://cemaxecuter.com/](https://github.com/alphafox02))
 
 > **AUTHORIZED SECURITY RESEARCH ONLY.** Transmitting a cellular signal over the
 > air without authorization is illegal in essentially every jurisdiction. Run
